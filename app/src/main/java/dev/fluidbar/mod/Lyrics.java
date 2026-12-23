@@ -227,6 +227,34 @@ final class Lyrics {
         paint.setMaskFilter(null);
     }
 
+    /** Настроение: последнее слово-триггер, уже прозвучавшее в этой или прошлой строке. */
+    int mood(long pos) {
+        TreeMap<Long, String> l = lines;
+        if (l == null) return Fx.NONE;
+        Map.Entry<Long, String> cur = l.floorEntry(pos);
+        if (cur == null) return Fx.NONE;
+        Long next = l.higherKey(cur.getKey());
+        Map.Entry<Long, String> prev = l.lowerEntry(cur.getKey());
+        int found = Fx.NONE;
+        if (prev != null) {
+            for (String word : prev.getValue().split(" +")) {
+                int k = Fx.of(word);
+                if (k != Fx.NONE) found = k;
+            }
+        }
+        String now = cur.getValue();
+        long gap = next == null ? 4000 : next - cur.getKey();
+        long length = Math.max(1, Math.min(Math.round(gap * 0.82), Math.max(380, now.length() * 58L)));
+        int at = 0;
+        for (String word : now.split(" +")) {
+            if (cur.getKey() + length * at / Math.max(1, now.length()) > pos) break;
+            int k = Fx.of(word);
+            if (k != Fx.NONE) found = k;
+            at += word.length() + 1;
+        }
+        return found;
+    }
+
     private static void color(SpannableStringBuilder s, int from, int to, int color) {
         if (to > from) s.setSpan(new ForegroundColorSpan(color), from, to, 0);
     }

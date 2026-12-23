@@ -134,7 +134,7 @@ final class Pill extends View {
         setVisibility(GONE);
         wm.addView(this, lp);
         strip = new Strip(ctx, this);
-        WindowManager.LayoutParams sp = new WindowManager.LayoutParams(-1, barHeight() + (int) (130 * d), 2017,
+        WindowManager.LayoutParams sp = new WindowManager.LayoutParams(-1, barHeight() + (int) (190 * d), 2017,
                 lp.flags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT);
         sp.gravity = android.view.Gravity.TOP;
         sp.layoutInDisplayCutoutMode = lp.layoutInDisplayCutoutMode;
@@ -173,7 +173,9 @@ final class Pill extends View {
             if (player != null && c.getSessionToken().equals(player.getSessionToken())) same = c;
             if (found == null && playing(c)) found = c;
         }
-        player = found != null ? found : same;
+        MediaController next = found != null ? found : same != null ? same : player;
+        if (next != null && next != player) watch(next);
+        player = next;
         boolean show = player != null && !shade
                 && !ctx.getSystemService(KeyguardManager.class).isKeyguardLocked()
                 && ctx.getResources().getConfiguration().orientation
@@ -193,6 +195,18 @@ final class Pill extends View {
             size();
             invalidate();
         }
+    }
+
+    private void watch(MediaController c) {
+        c.registerCallback(new MediaController.Callback() {
+            @Override
+            public void onSessionDestroyed() {
+                if (player != null && player.getSessionToken().equals(c.getSessionToken())) {
+                    player = null;
+                    refresh();
+                }
+            }
+        }, new android.os.Handler(android.os.Looper.getMainLooper()));
     }
 
     private static boolean playing(MediaController c) {
@@ -293,6 +307,16 @@ final class Pill extends View {
         Path clip = new Path();
         clip.addRoundRect(box, r, r, Path.Direction.CW);
         canvas.clipPath(clip);
+        int kind = mood();
+        if (fade > 0.02f && kind != Fx.NONE) {
+            int rgb = Fx.color(kind) & 0xFFFFFF;
+            float x = box.centerX() + (float) Math.sin(now / 900.0) * box.width() * 0.3f;
+            paint.setColor(0xFFFFFFFF);
+            paint.setShader(new RadialGradient(x, box.bottom, box.width() * 0.6f,
+                    (int) (90 * Math.min(1, fade)) << 24 | rgb, rgb, Shader.TileMode.CLAMP));
+            canvas.drawRect(box, paint);
+            paint.setShader(null);
+        }
         if (fade > 0.02f) {
             content.setPosition(0, 0, screen(), barHeight() + (int) (190 * d));
             RecordingCanvas rc = content.beginRecording();
@@ -374,13 +398,14 @@ final class Pill extends View {
     }
 
     private void orb(Canvas canvas) {
-        float x = screen() / 2f, y = barHeight() / 2f, size = 14 * d;
-        paint.setShader(new RadialGradient(x, y, size,
-                new int[]{0xFFF4EEFF, 0x80C9B6FF, 0x00C9B6FF}, new float[]{0.3f, 0.55f, 1},
-                Shader.TileMode.CLAMP));
-        paint.setAlpha(255);
-        canvas.drawCircle(x, y, size, paint);
-        paint.setShader(null);
+        int kind = mood();
+        Strip.halo(canvas, paint, Strip.cameraX(this), barHeight() / 2f, d,
+                kind == Fx.NONE ? 0xB39CFF : Fx.color(kind) & 0xFFFFFF);
+        if (playing(player)) postInvalidateDelayed(16);
+    }
+
+    int mood() {
+        return player == null ? Fx.NONE : lyrics.mood(position());
     }
 
     private Bitmap art(MediaMetadata m) {
