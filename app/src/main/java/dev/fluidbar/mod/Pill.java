@@ -33,6 +33,11 @@ final class Pill extends View {
     private final RectF box = new RectF();
     private MediaController player;
     private boolean shade, expanded;
+    private static final float[] RESPONSE = {0.5f, 0.52f, 0.54f, 0.44f};
+    private static final float[] DAMPING = {0.8f, 0.86f, 0.76f, 0.6f};
+    private PlaybackState state;
+    private MediaMetadata meta;
+    private MediaController.Callback callback;
     // left, top, right, bottom: у каждого края своя пружина, поэтому форма тянется
     private final float[] edge = new float[4], speed = new float[4];
     private float fade, glass = 1;
@@ -178,7 +183,12 @@ final class Pill extends View {
             if (found == null && playing(c)) found = c;
         }
         MediaController next = found != null ? found : same != null ? same : player;
-        if (next != null && next != player) watch(next);
+        if (next != null && (player == null
+                || !next.getSessionToken().equals(player.getSessionToken()))) {
+            watch(next);
+        } else if (next != null) {
+            next = player;
+        }
         player = next;
         boolean show = player != null && !shade
                 && !ctx.getSystemService(KeyguardManager.class).isKeyguardLocked()
@@ -187,7 +197,7 @@ final class Pill extends View {
         if (!show) expanded = false;
         setVisibility(show ? VISIBLE : GONE);
         if (player != null && cfg("lyr") > 0) {
-            MediaMetadata m = player.getMetadata();
+            MediaMetadata m = meta;
             if (m != null) {
                 lyrics.track(str(m, MediaMetadata.METADATA_KEY_TITLE),
                         str(m, MediaMetadata.METADATA_KEY_ARTIST),
@@ -202,7 +212,22 @@ final class Pill extends View {
     }
 
     private void watch(MediaController c) {
-        c.registerCallback(new MediaController.Callback() {
+        if (player != null && callback != null) player.unregisterCallback(callback);
+        state = c.getPlaybackState();
+        meta = c.getMetadata();
+        callback = new MediaController.Callback() {
+            @Override
+            public void onPlaybackStateChanged(PlaybackState s) {
+                state = s;
+                invalidate();
+            }
+
+            @Override
+            public void onMetadataChanged(MediaMetadata m) {
+                meta = m;
+                invalidate();
+            }
+
             @Override
             public void onSessionDestroyed() {
                 if (player != null && player.getSessionToken().equals(c.getSessionToken())) {
@@ -210,7 +235,12 @@ final class Pill extends View {
                     refresh();
                 }
             }
-        }, new android.os.Handler(android.os.Looper.getMainLooper()));
+        };
+        c.registerCallback(callback, new android.os.Handler(android.os.Looper.getMainLooper()));
+    }
+
+    private boolean playing() {
+        return state != null && state.getState() == PlaybackState.STATE_PLAYING;
     }
 
     private static boolean playing(MediaController c) {
@@ -281,12 +311,18 @@ final class Pill extends View {
             System.arraycopy(to, 0, edge, 0, 4);
             placed = true;
         }
-        float k = cfg("stiff"), c = cfg("damp");
-        float[] stiff = {k * 1.25f, k * 1.5f, k, k * 0.7f};
+        float speedUp = Math.max(0.3f, cfg("speed") / 100f);
+        float loose = (35 - cfg("bounce")) / 100f * 0.9f;
         boolean moving = false;
+        int steps = Math.max(1, (int) Math.ceil(dt / 0.004f));
+        float step = dt / steps;
         for (int i = 0; i < 4; i++) {
-            speed[i] += ((to[i] - edge[i]) * stiff[i] - speed[i] * c) * dt;
-            edge[i] += speed[i] * dt;
+            float omega = (float) (2 * Math.PI) / (RESPONSE[i] / speedUp);
+            float zeta = Math.max(0.3f, Math.min(1, loose + DAMPING[i]));
+            for (int n = 0; n < steps; n++) {
+                speed[i] += (omega * omega * (to[i] - edge[i]) - 2 * zeta * omega * speed[i]) * step;
+                edge[i] += speed[i] * step;
+            }
             if (Math.abs(to[i] - edge[i]) > 0.6f || Math.abs(speed[i]) > 12) moving = true;
         }
         if (!moving) {
@@ -343,7 +379,7 @@ final class Pill extends View {
         } else {
             last = 0;
             post(this::size);
-            if (!immersive && playing(player)) {
+            if (!immersive && playing()) {
                 if (expanded) postInvalidateOnAnimation();
                 else postInvalidateDelayed(16); // эквалайзер
             }
@@ -408,7 +444,7 @@ final class Pill extends View {
         int kind = mood();
         Strip.halo(canvas, paint, Strip.cameraX(this), barHeight() / 2f + cfg("camy") * d, d,
                 kind == Fx.NONE ? 0xB39CFF : Fx.color(kind) & 0xFFFFFF);
-        if (playing(player)) postInvalidateOnAnimation();
+        if (playing()) postInvalidateOnAnimation();
     }
 
     int option(String key) {
@@ -456,12 +492,12 @@ final class Pill extends View {
             icon.setBounds((int) x, (int) y, (int) (x + i), (int) (y + i));
             icon.draw(canvas);
         }
-        line(canvas, str(player.getMetadata(), MediaMetadata.METADATA_KEY_TITLE), x + i + 5 * d,
+        line(canvas, str(meta, MediaMetadata.METADATA_KEY_TITLE), x + i + 5 * d,
                 box.centerY() + 4 * d, box.right - x - i - 32 * d, 11 * d, 0xFFFFFFFF);
         paint.setColor(0xFFFFFFFF);
         double t = SystemClock.uptimeMillis() / 140.0;
         for (int n = 0; n < 4; n++) {
-            float level = playing(player) ? (float) Math.abs(Math.sin(t * (1 + n * 0.23) + n * 1.7)) : 0;
+            float level = playing() ? (float) Math.abs(Math.sin(t * (1 + n * 0.23) + n * 1.7)) : 0;
             float half = (1.5f + 4 * level) * d, bx = box.right - (21 - n * 4) * d;
             canvas.drawRoundRect(bx, box.centerY() - half, bx + 2 * d, box.centerY() + half, d, d, paint);
         }
@@ -474,7 +510,7 @@ final class Pill extends View {
 
     /** Карточка рисуется в конечном положении, растущая форма её только обрезает. */
     private void card(Canvas canvas) {
-        MediaMetadata m = player.getMetadata();
+        MediaMetadata m = meta;
         float top = barHeight(), left = 8 * d, right = screen() - 8 * d;
         RectF art = new RectF(left + 14 * d, top + 13 * d, left + 76 * d, top + 75 * d);
         cover(canvas, art(m), art, 14 * d);
@@ -495,7 +531,7 @@ final class Pill extends View {
         float cy = top + 38 * d, cx = right - 108 * d;
         paint.setColor(0xFFFFFFFF);
         skip(canvas, right - 144 * d, cy, -1);
-        if (playing(player)) {
+        if (playing()) {
             canvas.drawRoundRect(cx - 7 * d, cy - 9 * d, cx - 2 * d, cy + 9 * d, 2 * d, 2 * d, paint);
             canvas.drawRoundRect(cx + 2 * d, cy - 9 * d, cx + 7 * d, cy + 9 * d, 2 * d, 2 * d, paint);
         } else {
@@ -549,7 +585,7 @@ final class Pill extends View {
     }
 
     private long position() {
-        PlaybackState s = player.getPlaybackState();
+        PlaybackState s = state;
         if (s == null) return 0;
         long p = s.getPosition();
         if (s.getState() == PlaybackState.STATE_PLAYING) {
@@ -597,7 +633,7 @@ final class Pill extends View {
                 }
             } else if (x > box.right - 90 * d) c.skipToNext();
             else if (x > box.right - 126 * d) {
-                if (playing(player)) c.pause();
+                if (playing()) c.pause();
                 else c.play();
             } else c.skipToPrevious();
             postDelayed(this::invalidate, 150);

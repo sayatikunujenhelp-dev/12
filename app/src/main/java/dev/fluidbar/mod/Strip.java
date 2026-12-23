@@ -15,6 +15,8 @@ final class Strip extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint text = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private int tone = 0xB39CFF;
+    private long since;
+    private int frames;
 
     Strip(Context c, Pill pill) {
         super(c);
@@ -99,7 +101,7 @@ final class Strip extends View {
         for (int i = 0; i < 26; i++) {
             float seed = (i * 0.618034f) % 1;
             float life = (t * (0.08f + 0.1f * ((i * 0.37f) % 1)) + seed) % 1;
-            boolean falls = kind == 3 || kind == 4 || kind == 7;
+            boolean falls = kind == 3 || kind == 4 || kind == 7 || kind == 10;
             float y = h * (falls ? life : 1 - life);
             float x = w * ((i * 0.381966f) % 1) + (float) Math.sin(t + i) * 9 * d;
             float alpha = (float) Math.sin(Math.PI * life);
@@ -116,6 +118,13 @@ final class Strip extends View {
         text.setTypeface(Typeface.DEFAULT_BOLD);
         text.setShadowLayer(10 * d, 0, 0, 0x99000000 | tone);
         pill.drawImmersive(canvas, text, w, pill.barHeight() + pill.option("texty") * d, d);
+        long now = SystemClock.uptimeMillis();
+        if (now - since > 5000) {
+            if (since != 0 && now - since < 6000) Hook.log("fps погружения: " + frames * 1000 / (now - since));
+            since = now;
+            frames = 0;
+        }
+        frames++;
         postInvalidateOnAnimation();
     }
 

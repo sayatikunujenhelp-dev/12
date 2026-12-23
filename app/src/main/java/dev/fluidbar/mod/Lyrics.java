@@ -214,8 +214,8 @@ final class Lyrics {
                     int kind = Fx.of(words[i]);
                     int rgb = kind == Fx.NONE ? 0xFFFFFF : Fx.color(kind) & 0xFFFFFF;
                     paint.setColor(((int) (255 * t) << 24) | rgb);
-                    paint.setMaskFilter(t < 1 ? new android.graphics.BlurMaskFilter(
-                            (1 - t) * 7 * d + 0.1f, android.graphics.BlurMaskFilter.Blur.NORMAL) : null);
+                    // только три степени размытия: иначе глифы пересчитываются каждый кадр
+                    paint.setMaskFilter(t < 1 ? blur((int) ((1 - t) * 2.99f), d) : null);
                     canvas.drawText(words[i], x, y + (1 - t) * 8 * d, paint);
                     float w = paint.measureText(words[i]);
                     Fx.burst(canvas, paint, kind, x + w / 2, y - 7 * d, w, pos - at[i], 16, d);
@@ -253,6 +253,16 @@ final class Lyrics {
             at += word.length() + 1;
         }
         return found;
+    }
+
+    private final android.graphics.BlurMaskFilter[] blurs = new android.graphics.BlurMaskFilter[3];
+
+    private android.graphics.BlurMaskFilter blur(int step, float d) {
+        if (blurs[step] == null) {
+            blurs[step] = new android.graphics.BlurMaskFilter((step * 2.5f + 1) * d,
+                    android.graphics.BlurMaskFilter.Blur.NORMAL);
+        }
+        return blurs[step];
     }
 
     private static void color(SpannableStringBuilder s, int from, int to, int color) {
