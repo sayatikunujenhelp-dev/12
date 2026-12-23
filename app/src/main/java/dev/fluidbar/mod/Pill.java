@@ -34,6 +34,7 @@ final class Pill extends View {
     private boolean shade, expanded;
     private float pos, vel;   // пружина: 0 = пилюля, 1 = карточка
     private long last, pausedAt;
+    private float downY;
     private final Lyrics lyrics = new Lyrics();
     private Strip strip;
     private boolean immersive;
@@ -207,8 +208,8 @@ final class Pill extends View {
         int h = big ? barHeight() + (int) ((cardLyrics() ? 200 : 150) * d) : barHeight();
         int x = big ? 0 : (int) (cfg("x") * d);
         if (!big && immersive) {
-            w = (int) (64 * d);
-            x = (screen - w) / 2;
+            w = screen;
+            x = 0;
         }
         if (lp.width == w && lp.height == h && lp.x == x) return;
         lp.width = w;
@@ -381,10 +382,16 @@ final class Pill extends View {
             toggle(false);
             return false;
         }
+        if (e.getAction() == MotionEvent.ACTION_DOWN) downY = e.getY();
         if (e.getAction() != MotionEvent.ACTION_UP || player == null) return true;
-        if (!expanded) {
+        if (!expanded && e.getY() - downY > 24 * d) {
+            openShade(); // свайп вниз по нашему окну всё равно открывает шторку
+        } else if (!expanded && immersive) {
             immersive = false;
             updateStrip();
+            size();
+            invalidate();
+        } else if (!expanded) {
             toggle(true);
         } else if (!box.contains(e.getX(), e.getY())) {
             toggle(false);
@@ -403,6 +410,15 @@ final class Pill extends View {
             toggle(false);
         }
         return true;
+    }
+
+    private void openShade() {
+        try {
+            Object bar = ctx.getSystemService("statusbar");
+            bar.getClass().getMethod("expandNotificationsPanel").invoke(bar);
+        } catch (Throwable t) {
+            Hook.log("шторка: " + t);
+        }
     }
 
     private void toggle(boolean open) {

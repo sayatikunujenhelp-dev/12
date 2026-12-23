@@ -90,11 +90,11 @@ public final class Hook implements IXposedHookLoadPackage {
         final boolean[] hidden = {false};
         ViewTreeObserver.OnPreDrawListener l = () -> {
             boolean hide = pill != null && pill.hidesStock();
-            if (hide && v.getAlpha() != 0f) {
-                v.setAlpha(0f);
+            if (hide && v.getVisibility() == View.VISIBLE) {
+                v.setVisibility(View.INVISIBLE);
                 hidden[0] = true;
             } else if (!hide && hidden[0]) {
-                v.setAlpha(1f);
+                if (v.getVisibility() == View.INVISIBLE) v.setVisibility(View.VISIBLE);
                 hidden[0] = false;
             }
             return true;
