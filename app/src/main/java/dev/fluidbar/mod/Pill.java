@@ -52,6 +52,13 @@ final class Pill extends View {
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         lp.setFitInsetsTypes(0);
         lp.setTitle("FluidBarMod");
+        lp.windowAnimations = 0;
+        try {
+            java.lang.reflect.Field f = WindowManager.LayoutParams.class.getField("privateFlags");
+            f.setInt(lp, f.getInt(lp) | 0x40); // NO_MOVE_ANIMATION
+        } catch (Throwable t) {
+            Hook.log("privateFlags: " + t);
+        }
         size();
         setVisibility(GONE);
         wm.addView(this, lp);
@@ -151,14 +158,14 @@ final class Pill extends View {
 
         float bar = barHeight(), screen = ctx.getResources().getDisplayMetrics().widthPixels;
         boolean big = expanded || pos > 0.01f;
-        float left = big ? 62 * d : 0;
+        float left = getWidth() > 150 * d ? 62 * d : 0;
         float pillH = Math.min(24 * d, bar - 4 * d), top = (bar - pillH) / 2;
         box.set(mix(left, 10 * d, pos), mix(top, bar + 4 * d, pos),
                 mix(left + 108 * d, screen - 10 * d, pos), mix(top + pillH, bar + 134 * d, pos));
         float r = mix(pillH / 2, 28 * d, pos);
 
         paint.setShader(new LinearGradient(box.left, box.top, box.right, box.bottom,
-                new int[]{0xF22B2440, 0xF2352C55, 0xF21E3048}, null, Shader.TileMode.CLAMP));
+                new int[]{0xFF2B2440, 0xFF352C55, 0xFF1E3048}, null, Shader.TileMode.CLAMP));
         canvas.drawRoundRect(box, r, r, paint);
         paint.setShader(null);
         paint.setStyle(Paint.Style.STROKE);
@@ -204,18 +211,37 @@ final class Pill extends View {
             canvas.drawRoundRect(l, y, rr, y + 4 * d, 2 * d, 2 * d, paint);
             paint.setColor((alpha << 24) | 0xFFFFFF);
             canvas.drawRoundRect(l, y, l + (rr - l) * done, y + 4 * d, 2 * d, 2 * d, paint);
-            String[] keys = {"⏮", playing(player) ? "⏸" : "▶", "⏭"};
-            text.setTextSize(22 * d);
-            text.setColor((alpha << 24) | 0xFFFFFF);
-            text.setTextAlign(Paint.Align.CENTER);
-            for (int i = 0; i < 3; i++) {
-                canvas.drawText(keys[i] + "\uFE0E", box.centerX() + (i - 1) * 76 * d,
-                        box.top + 118 * d, text);
+            float cx = box.centerX(), cy = box.top + 111 * d;
+            paint.setColor((alpha << 24) | 0xFFFFFF);
+            skip(canvas, cx - 76 * d, cy, -1);
+            skip(canvas, cx + 76 * d, cy, 1);
+            if (playing(player)) {
+                canvas.drawRoundRect(cx - 8 * d, cy - 10 * d, cx - 2 * d, cy + 10 * d, 2 * d, 2 * d, paint);
+                canvas.drawRoundRect(cx + 2 * d, cy - 10 * d, cx + 8 * d, cy + 10 * d, 2 * d, 2 * d, paint);
+            } else {
+                triangle(canvas, cx - 7 * d, cy, 16 * d, 11 * d);
             }
-            text.setTextAlign(Paint.Align.LEFT);
         }
         if (moving) postInvalidateOnAnimation();
         else post(this::size);
+    }
+
+    private void triangle(Canvas c, float x, float cy, float width, float half) {
+        Path p = new Path();
+        p.moveTo(x, cy - half);
+        p.lineTo(x + width, cy);
+        p.lineTo(x, cy + half);
+        p.close();
+        c.drawPath(p, paint);
+    }
+
+    private void skip(Canvas c, float cx, float cy, int dir) {
+        c.save();
+        c.scale(dir, 1, cx, cy);
+        triangle(c, cx - 11 * d, cy, 10 * d, 8 * d);
+        triangle(c, cx - d, cy, 10 * d, 8 * d);
+        c.drawRect(cx + 9 * d, cy - 8 * d, cx + 12 * d, cy + 8 * d, paint);
+        c.restore();
     }
 
     private void line(Canvas c, String s, float x, float y, float width, float size, int color) {
