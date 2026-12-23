@@ -1,7 +1,10 @@
 package dev.fluidbar.mod;
 
 import android.app.KeyguardManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.res.Configuration;
 import android.graphics.*;
 import android.hardware.display.DisplayManager;
@@ -9,6 +12,7 @@ import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.TextPaint;
 import android.text.TextUtils;
@@ -30,6 +34,7 @@ final class Pill extends View {
     private boolean shade, expanded;
     private float pos, vel;   // пружина: 0 = пилюля, 1 = карточка
     private long last, pausedAt;
+    private Bundle cfg = new Bundle();
 
     Pill(Context app) {
         super(app.createWindowContext(app.getSystemService(DisplayManager.class).getDisplay(0),
@@ -39,7 +44,36 @@ final class Pill extends View {
         d = ctx.getResources().getDisplayMetrics().density;
     }
 
+    private int cfg(String key) {
+        for (Object[] i : Config.ITEMS) {
+            if (i[0].equals(key)) return cfg.getInt(key, (Integer) i[4]);
+        }
+        return 0;
+    }
+
+    private void load() {
+        try {
+            Bundle b = ctx.getContentResolver().call(Config.URI, "get", null, null);
+            if (b != null) cfg = b;
+        } catch (Throwable t) {
+            Hook.log("настройки: " + t);
+        }
+    }
+
+    boolean hidesStock() {
+        return getVisibility() == VISIBLE && cfg("hide") == 1;
+    }
+
     void attach() {
+        load();
+        ctx.registerReceiver(new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                load();
+                size();
+                invalidate();
+            }
+        }, new IntentFilter(Config.CHANGED), Context.RECEIVER_EXPORTED);
         lp = new WindowManager.LayoutParams(1, 1, 2017 /* STATUS_BAR_SUB_PANEL */,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
@@ -126,9 +160,9 @@ final class Pill extends View {
     private void size() {
         boolean big = expanded || pos > 0.01f;
         int screen = ctx.getResources().getDisplayMetrics().widthPixels;
-        int w = big ? screen : (int) (112 * d);
+        int w = big ? screen : (int) ((cfg("w") + 4) * d);
         int h = big ? barHeight() + (int) (150 * d) : barHeight();
-        int x = big ? 0 : (int) (62 * d);
+        int x = big ? 0 : (int) (cfg("x") * d);
         if (lp.width == w && lp.height == h && lp.x == x) return;
         lp.width = w;
         lp.height = h;
@@ -147,7 +181,7 @@ final class Pill extends View {
         float dt = Math.min(0.032f, last == 0 ? 0.016f : (now - last) / 1000f);
         last = now;
         float target = expanded ? 1 : 0;
-        vel += ((target - pos) * 320 - vel * 26) * dt;
+        vel += ((target - pos) * cfg("stiff") - vel * cfg("damp")) * dt;
         pos += vel * dt;
         boolean moving = Math.abs(target - pos) > 0.002f || Math.abs(vel) > 0.02f;
         if (!moving) {
@@ -158,12 +192,13 @@ final class Pill extends View {
 
         float bar = barHeight(), screen = ctx.getResources().getDisplayMetrics().widthPixels;
         boolean big = expanded || pos > 0.01f;
-        float left = getWidth() > 150 * d ? 62 * d : 0;
-        float pillH = Math.min(24 * d, bar - 4 * d), top = (bar - pillH) / 2;
+        float left = getWidth() >= screen ? cfg("x") * d : 0;
+        float pillH = Math.min(cfg("h") * d, bar - 2 * d), top = (bar - pillH) / 2;
         box.set(mix(left, 10 * d, pos), mix(top, bar + 4 * d, pos),
-                mix(left + 108 * d, screen - 10 * d, pos), mix(top + pillH, bar + 134 * d, pos));
+                mix(left + cfg("w") * d, screen - 10 * d, pos), mix(top + pillH, bar + 134 * d, pos));
         float r = mix(pillH / 2, 28 * d, pos);
 
+        setAlpha(mix(cfg("alpha") / 100f, 1f, Math.max(0, Math.min(1, pos))));
         paint.setShader(new LinearGradient(box.left, box.top, box.right, box.bottom,
                 new int[]{0xFF2B2440, 0xFF352C55, 0xFF1E3048}, null, Shader.TileMode.CLAMP));
         canvas.drawRoundRect(box, r, r, paint);

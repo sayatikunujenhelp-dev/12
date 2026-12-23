@@ -5,6 +5,7 @@ import android.app.Instrumentation;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -15,6 +16,7 @@ public final class Hook implements IXposedHookLoadPackage {
     private static final String SYSUI = "com.android.systemui";
     private boolean done;
     private Pill pill;
+    private View chips;
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lp) {
@@ -57,25 +59,55 @@ public final class Hook implements IXposedHookLoadPackage {
         }
     }
 
-    /** Делаем штатный чип прозрачным, пока видна наша пилюля. */
+    /** Убираем список чипов у часов, пока видна наша пилюля. */
     private void hookChip(ClassLoader cl) {
         try {
-            XposedBridge.hookAllMethods(XposedHelpers.findClass(
-                    SYSUI + ".statusbar.phone.ongoingactivity.ongoingchip.OngoingChipAdapter", cl),
-                    "onBindViewHolder", new XC_MethodHook() {
+            Class<?> c = XposedHelpers.findClass(
+                    SYSUI + ".statusbar.phone.ongoingactivity.OngoingActivityController", cl);
+            XC_MethodHook grab = new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam p) {
                     try {
-                        View v = (View) XposedHelpers.getObjectField(p.args[0], "itemView");
-                        v.setAlpha(pill != null && pill.hasMusic() ? 0f : 1f);
+                        View v = (View) XposedHelpers.getObjectField(p.thisObject, "mCapsuleRecyclerView");
+                        if (v != null && v != chips) watch(v);
                     } catch (Throwable t) {
                         log("чип: " + t);
                     }
                 }
-            });
+            };
+            for (String m : new String[]{"initCapsuleLayout", "updateParentViewVisibility",
+                    "OaDataListChanged", "update", "updateAdapter", "updateMediaChipData"}) {
+                XposedBridge.hookAllMethods(c, m, grab);
+            }
         } catch (Throwable t) {
             log("чип: " + t);
         }
+    }
+
+    private void watch(View v) {
+        chips = v;
+        log("чип найден: " + v);
+        final boolean[] hidden = {false};
+        ViewTreeObserver.OnPreDrawListener l = () -> {
+            boolean hide = pill != null && pill.hidesStock();
+            if (hide && v.getAlpha() != 0f) {
+                v.setAlpha(0f);
+                hidden[0] = true;
+            } else if (!hide && hidden[0]) {
+                v.setAlpha(1f);
+                hidden[0] = false;
+            }
+            return true;
+        };
+        v.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View x) {
+                x.getViewTreeObserver().addOnPreDrawListener(l);
+            }
+            @Override public void onViewDetachedFromWindow(View x) {
+                x.getViewTreeObserver().removeOnPreDrawListener(l);
+            }
+        });
+        if (v.isAttachedToWindow()) v.getViewTreeObserver().addOnPreDrawListener(l);
     }
 
     static void log(String s) {
