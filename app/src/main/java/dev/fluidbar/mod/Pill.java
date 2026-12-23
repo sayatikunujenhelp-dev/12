@@ -1,0 +1,275 @@
+package dev.fluidbar.mod;
+
+import android.app.KeyguardManager;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.*;
+import android.hardware.display.DisplayManager;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
+import android.os.SystemClock;
+import android.text.TextPaint;
+import android.text.TextUtils;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import java.util.List;
+
+/** Пилюля с музыкой и раскрывающаяся карточка. Всё в dp * d. */
+final class Pill extends View {
+    private final float d;
+    private final Context ctx;
+    private final WindowManager wm;
+    private WindowManager.LayoutParams lp;
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final TextPaint text = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF box = new RectF();
+    private MediaController player;
+    private boolean shade, expanded;
+    private float pos, vel;   // пружина: 0 = пилюля, 1 = карточка
+    private long last, pausedAt;
+
+    Pill(Context app) {
+        super(app.createWindowContext(app.getSystemService(DisplayManager.class).getDisplay(0),
+                2017, null));
+        ctx = getContext();
+        wm = ctx.getSystemService(WindowManager.class);
+        d = ctx.getResources().getDisplayMetrics().density;
+    }
+
+    void attach() {
+        lp = new WindowManager.LayoutParams(1, 1, 2017 /* STATUS_BAR_SUB_PANEL */,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                        | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = android.view.Gravity.TOP | android.view.Gravity.LEFT;
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        lp.setFitInsetsTypes(0);
+        lp.setTitle("FluidBarMod");
+        size();
+        setVisibility(GONE);
+        wm.addView(this, lp);
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    refresh();
+                } catch (Throwable t) {
+                    Hook.log("обновление: " + t);
+                }
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this, 500);
+            }
+        });
+    }
+
+    boolean hasMusic() {
+        return player != null;
+    }
+
+    void setShade(boolean open) {
+        if (shade == open) return;
+        shade = open;
+        refresh();
+    }
+
+    private void refresh() {
+        MediaController found = null;
+        List<MediaController> all =
+                ctx.getSystemService(MediaSessionManager.class).getActiveSessions(null);
+        for (MediaController c : all) {
+            if (playing(c)) {
+                found = c;
+                break;
+            }
+        }
+        long now = SystemClock.uptimeMillis();
+        if (found != null) {
+            player = found;
+            pausedAt = 0;
+        } else if (player != null) {
+            // после паузы держим пилюлю 30 секунд, чтобы можно было продолжить
+            if (pausedAt == 0) pausedAt = now;
+            if (now - pausedAt > 30000 && !expanded) player = null;
+        }
+        boolean show = player != null && !shade
+                && !ctx.getSystemService(KeyguardManager.class).isKeyguardLocked()
+                && ctx.getResources().getConfiguration().orientation
+                        != Configuration.ORIENTATION_LANDSCAPE;
+        if (!show) expanded = false;
+        setVisibility(show ? VISIBLE : GONE);
+        if (show) invalidate();
+    }
+
+    private static boolean playing(MediaController c) {
+        PlaybackState s = c.getPlaybackState();
+        return s != null && s.getState() == PlaybackState.STATE_PLAYING;
+    }
+
+    private int barHeight() {
+        int id = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
+        return id != 0 ? ctx.getResources().getDimensionPixelSize(id) : (int) (32 * d);
+    }
+
+    private void size() {
+        boolean big = expanded || pos > 0.01f;
+        int screen = ctx.getResources().getDisplayMetrics().widthPixels;
+        int w = big ? screen : (int) (112 * d);
+        int h = big ? barHeight() + (int) (150 * d) : barHeight();
+        int x = big ? 0 : (int) (62 * d);
+        if (lp.width == w && lp.height == h && lp.x == x) return;
+        lp.width = w;
+        lp.height = h;
+        lp.x = x;
+        if (isAttachedToWindow()) wm.updateViewLayout(this, lp);
+    }
+
+    private static float mix(float a, float b, float t) {
+        return a + (b - a) * t;
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        if (player == null) return;
+        long now = SystemClock.uptimeMillis();
+        float dt = Math.min(0.032f, last == 0 ? 0.016f : (now - last) / 1000f);
+        last = now;
+        float target = expanded ? 1 : 0;
+        vel += ((target - pos) * 320 - vel * 26) * dt;
+        pos += vel * dt;
+        boolean moving = Math.abs(target - pos) > 0.002f || Math.abs(vel) > 0.02f;
+        if (!moving) {
+            pos = target;
+            vel = 0;
+            last = 0;
+        }
+
+        float bar = barHeight(), screen = ctx.getResources().getDisplayMetrics().widthPixels;
+        boolean big = expanded || pos > 0.01f;
+        float left = big ? 62 * d : 0;
+        float pillH = Math.min(24 * d, bar - 4 * d), top = (bar - pillH) / 2;
+        box.set(mix(left, 10 * d, pos), mix(top, bar + 4 * d, pos),
+                mix(left + 108 * d, screen - 10 * d, pos), mix(top + pillH, bar + 134 * d, pos));
+        float r = mix(pillH / 2, 28 * d, pos);
+
+        paint.setShader(new LinearGradient(box.left, box.top, box.right, box.bottom,
+                new int[]{0xF22B2440, 0xF2352C55, 0xF21E3048}, null, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(box, r, r, paint);
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(d);
+        paint.setColor(0x55FFFFFF);
+        canvas.drawRoundRect(box, r, r, paint);
+        paint.setStyle(Paint.Style.FILL);
+
+        MediaMetadata m = player.getMetadata();
+        String title = str(m, MediaMetadata.METADATA_KEY_TITLE);
+        String artist = str(m, MediaMetadata.METADATA_KEY_ARTIST);
+        Bitmap art = m == null ? null : m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+        if (art == null && m != null) art = m.getBitmap(MediaMetadata.METADATA_KEY_ART);
+
+        float a = mix(pillH - 6 * d, 56 * d, pos);
+        float ax = box.left + mix(3 * d, 16 * d, pos), ay = box.top + mix(3 * d, 16 * d, pos);
+        RectF cover = new RectF(ax, ay, ax + a, ay + a);
+        if (art != null) {
+            canvas.save();
+            Path clip = new Path();
+            float cr = mix(a / 2, 14 * d, pos);
+            clip.addRoundRect(cover, cr, cr, Path.Direction.CW);
+            canvas.clipPath(clip);
+            canvas.drawBitmap(art, null, cover, paint);
+            canvas.restore();
+        } else {
+            paint.setColor(0xFFB9A6FF);
+            canvas.drawOval(cover, paint);
+        }
+
+        float tx = cover.right + mix(6 * d, 14 * d, pos);
+        line(canvas, title, tx, mix(box.centerY() + 4 * d, box.top + 40 * d, pos),
+                box.right - tx - 10 * d, mix(11, 16, pos) * d, 0xFFFFFFFF);
+
+        if (pos > 0.6f) {
+            int alpha = (int) (255 * Math.min(1, (pos - 0.6f) / 0.4f));
+            line(canvas, artist, tx, box.top + 60 * d, box.right - tx - 10 * d, 13 * d,
+                    (alpha << 24) | 0xC9C2E6);
+            long dur = m == null ? 0 : m.getLong(MediaMetadata.METADATA_KEY_DURATION);
+            float done = dur > 0 ? Math.max(0, Math.min(1, position() / (float) dur)) : 0;
+            float l = box.left + 18 * d, rr = box.right - 18 * d, y = box.top + 84 * d;
+            paint.setColor((alpha / 4 << 24) | 0xFFFFFF);
+            canvas.drawRoundRect(l, y, rr, y + 4 * d, 2 * d, 2 * d, paint);
+            paint.setColor((alpha << 24) | 0xFFFFFF);
+            canvas.drawRoundRect(l, y, l + (rr - l) * done, y + 4 * d, 2 * d, 2 * d, paint);
+            String[] keys = {"⏮", playing(player) ? "⏸" : "▶", "⏭"};
+            text.setTextSize(22 * d);
+            text.setColor((alpha << 24) | 0xFFFFFF);
+            text.setTextAlign(Paint.Align.CENTER);
+            for (int i = 0; i < 3; i++) {
+                canvas.drawText(keys[i] + "\uFE0E", box.centerX() + (i - 1) * 76 * d,
+                        box.top + 118 * d, text);
+            }
+            text.setTextAlign(Paint.Align.LEFT);
+        }
+        if (moving) postInvalidateOnAnimation();
+        else post(this::size);
+    }
+
+    private void line(Canvas c, String s, float x, float y, float width, float size, int color) {
+        text.setTextSize(size);
+        text.setColor(color);
+        c.drawText(TextUtils.ellipsize(s, text, Math.max(0, width), TextUtils.TruncateAt.END)
+                .toString(), x, y, text);
+    }
+
+    private static String str(MediaMetadata m, String key) {
+        CharSequence s = m == null ? null : m.getText(key);
+        return s == null ? "" : s.toString();
+    }
+
+    private long position() {
+        PlaybackState s = player.getPlaybackState();
+        if (s == null) return 0;
+        long p = s.getPosition();
+        if (s.getState() == PlaybackState.STATE_PLAYING) {
+            p += (long) ((SystemClock.elapsedRealtime() - s.getLastPositionUpdateTime())
+                    * s.getPlaybackSpeed());
+        }
+        return p;
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        if (e.getAction() == MotionEvent.ACTION_OUTSIDE) {
+            toggle(false);
+            return false;
+        }
+        if (e.getAction() != MotionEvent.ACTION_UP || player == null) return true;
+        if (!expanded) {
+            toggle(true);
+        } else if (!box.contains(e.getX(), e.getY())) {
+            toggle(false);
+        } else if (e.getY() > box.top + 92 * d) {
+            MediaController.TransportControls c = player.getTransportControls();
+            float dx = e.getX() - box.centerX();
+            if (dx < -38 * d) c.skipToPrevious();
+            else if (dx > 38 * d) c.skipToNext();
+            else if (playing(player)) c.pause();
+            else c.play();
+            postDelayed(this::invalidate, 150);
+        } else {
+            toggle(false);
+        }
+        return true;
+    }
+
+    private void toggle(boolean open) {
+        if (expanded == open) return;
+        expanded = open;
+        size();
+        invalidate();
+    }
+}

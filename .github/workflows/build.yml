@@ -9,6 +9,11 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
+      - run: echo "$KS" | base64 -d > app/release.keystore
+        env:
+          KS: ${{ secrets.KS }}
       - run: gradle assembleDebug
+        env:
+          KS_PASS: ${{ secrets.KS_PASS }}
       - uses: actions/upload-artifact@v4
         with: { name: FluidBar, path: app/build/outputs/apk/debug/*.apk }
