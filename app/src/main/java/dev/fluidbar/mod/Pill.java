@@ -36,6 +36,7 @@ final class Pill extends View {
     private long last, pausedAt;
     private final Lyrics lyrics = new Lyrics();
     private Strip strip;
+    private boolean immersive;
     private Bundle cfg = new Bundle();
 
     Pill(Context app) {
@@ -72,9 +73,13 @@ final class Pill extends View {
 
     private void updateStrip() {
         if (strip == null) return;
-        boolean on = getVisibility() == VISIBLE && !expanded && cfg("lyr") == 2
-                && lyrics.ready() && playing(player);
+        boolean on = getVisibility() == VISIBLE && immersive && !expanded && cfg("lyr") > 0
+                && lyrics.ready();
         strip.setVisibility(on ? VISIBLE : GONE);
+    }
+
+    void drawImmersive(Canvas c, TextPaint p, float width, float top, float density) {
+        if (player != null) lyrics.immersive(c, p, position(), width, top, density);
     }
 
     boolean hidesStock() {
@@ -114,10 +119,9 @@ final class Pill extends View {
         setVisibility(GONE);
         wm.addView(this, lp);
         strip = new Strip(ctx, this);
-        WindowManager.LayoutParams sp = new WindowManager.LayoutParams(-1, (int) (54 * d), 2017,
+        WindowManager.LayoutParams sp = new WindowManager.LayoutParams(-1, barHeight() + (int) (130 * d), 2017,
                 lp.flags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT);
         sp.gravity = android.view.Gravity.TOP;
-        sp.y = barHeight();
         sp.layoutInDisplayCutoutMode = lp.layoutInDisplayCutoutMode;
         sp.setFitInsetsTypes(0);
         sp.setTitle("FluidBarLyrics");
@@ -191,7 +195,7 @@ final class Pill extends View {
         return s != null && s.getState() == PlaybackState.STATE_PLAYING;
     }
 
-    private int barHeight() {
+    int barHeight() {
         int id = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
         return id != 0 ? ctx.getResources().getDimensionPixelSize(id) : (int) (32 * d);
     }
@@ -202,6 +206,10 @@ final class Pill extends View {
         int w = big ? screen : (int) ((cfg("w") + 4) * d);
         int h = big ? barHeight() + (int) ((cardLyrics() ? 200 : 150) * d) : barHeight();
         int x = big ? 0 : (int) (cfg("x") * d);
+        if (!big && immersive) {
+            w = (int) (64 * d);
+            x = (screen - w) / 2;
+        }
         if (lp.width == w && lp.height == h && lp.x == x) return;
         lp.width = w;
         lp.height = h;
@@ -233,11 +241,26 @@ final class Pill extends View {
         boolean big = expanded || pos > 0.01f;
         float left = getWidth() >= screen ? cfg("x") * d : 0;
         float pillH = Math.min(cfg("h") * d, bar - 2 * d), top = (bar - pillH) / 2;
+        float pw = cfg("w") * d;
+        if (immersive) {
+            left = (getWidth() >= screen ? screen : getWidth()) / 2 - pillH / 2;
+            pw = pillH;
+        }
         box.set(mix(left, 10 * d, pos), mix(top, bar + 4 * d, pos),
-                mix(left + cfg("w") * d, screen - 10 * d, pos), mix(top + pillH, bar + (cardLyrics() ? 184 : 134) * d, pos));
+                mix(left + pw, screen - 10 * d, pos), mix(top + pillH, bar + (cardLyrics() ? 184 : 134) * d, pos));
         float r = mix(pillH / 2, 28 * d, pos);
 
         setAlpha(mix(cfg("alpha") / 100f, 1f, Math.max(0, Math.min(1, pos))));
+        if (immersive && !expanded && pos < 0.05f) {
+            paint.setShader(new RadialGradient(box.centerX(), box.centerY(), pillH,
+                    new int[]{0xFFFFE2A8, 0x66FFC46B, 0x00FFC46B}, new float[]{0.25f, 0.55f, 1},
+                    Shader.TileMode.CLAMP));
+            canvas.drawCircle(box.centerX(), box.centerY(), pillH, paint);
+            paint.setShader(null);
+            if (moving) postInvalidateOnAnimation();
+            else post(this::size);
+            return;
+        }
         paint.setShader(new LinearGradient(box.left, box.top, box.right, box.bottom,
                 new int[]{0xFF2B2440, 0xFF352C55, 0xFF1E3048}, null, Shader.TileMode.CLAMP));
         canvas.drawRoundRect(box, r, r, paint);
@@ -296,6 +319,12 @@ final class Pill extends View {
                 triangle(canvas, cx - 7 * d, cy, 16 * d, 11 * d);
             }
             if (cardLyrics()) {
+                float bx = box.right - 34 * d;
+                paint.setColor((alpha << 24) | 0xFFFFFF);
+                for (int i = 0; i < 3; i++) {
+                    canvas.drawRoundRect(bx - 10 * d, cy + (i * 7 - 8) * d,
+                            bx + (i == 2 ? 3 : 10) * d, cy + (i * 7 - 5) * d, 2 * d, 2 * d, paint);
+                }
                 text.setTextSize(14 * d);
                 lyrics.draw(canvas, text, position(), l, box.top + 134 * d, (int) (rr - l), alpha);
                 if (!moving && playing(player)) postInvalidateDelayed(50);
@@ -354,13 +383,18 @@ final class Pill extends View {
         }
         if (e.getAction() != MotionEvent.ACTION_UP || player == null) return true;
         if (!expanded) {
+            immersive = false;
+            updateStrip();
             toggle(true);
         } else if (!box.contains(e.getX(), e.getY())) {
             toggle(false);
         } else if (e.getY() > box.top + 92 * d && e.getY() < box.top + 132 * d) {
             MediaController.TransportControls c = player.getTransportControls();
             float dx = e.getX() - box.centerX();
-            if (dx < -38 * d) c.skipToPrevious();
+            if (cardLyrics() && e.getX() > box.right - 58 * d) {
+                immersive = true;
+                toggle(false);
+            } else if (dx < -38 * d) c.skipToPrevious();
             else if (dx > 38 * d) c.skipToNext();
             else if (playing(player)) c.pause();
             else c.play();

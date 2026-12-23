@@ -5,10 +5,10 @@ import android.graphics.*;
 import android.text.TextPaint;
 import android.view.View;
 
-/** Две строки под статус-баром. Окно не перехватывает касания. */
+/** Полное погружение: затемнённый верх и крупный текст. Касания проходят насквозь. */
 final class Strip extends View {
     private final Pill pill;
-    private final Paint back = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint shade = new Paint();
     private final TextPaint text = new TextPaint(Paint.ANTI_ALIAS_FLAG);
 
     Strip(Context c, Pill pill) {
@@ -19,10 +19,12 @@ final class Strip extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         float d = getResources().getDisplayMetrics().density;
-        back.setColor(0xD9141020);
-        canvas.drawRoundRect(12 * d, 2 * d, getWidth() - 12 * d, getHeight() - 2 * d, 16 * d, 16 * d, back);
-        text.setTextSize(14 * d);
-        pill.drawLyrics(canvas, text, 22 * d, 7 * d, getWidth() - (int) (44 * d), 255);
-        postInvalidateDelayed(50);
+        shade.setShader(new LinearGradient(0, 0, 0, getHeight(),
+                new int[]{0xF2000000, 0xC0000000, 0x00000000}, new float[]{0, 0.6f, 1},
+                Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, getWidth(), getHeight(), shade);
+        text.setTypeface(Typeface.DEFAULT_BOLD);
+        pill.drawImmersive(canvas, text, getWidth(), pill.barHeight(), d);
+        postInvalidateOnAnimation();
     }
 }

@@ -136,6 +136,72 @@ final class Lyrics {
         canvas.restore();
     }
 
+    /** Крупный текст: слова выплывают из размытия по одному, до двух строк на экране. */
+    void immersive(Canvas canvas, TextPaint paint, long pos, float width, float top, float d) {
+        TreeMap<Long, String> l = lines;
+        if (l == null || l.isEmpty()) return;
+        Map.Entry<Long, String> cur = l.floorEntry(pos);
+        String now = cur == null ? "♪" : cur.getValue();
+        long start = cur == null ? 0 : cur.getKey();
+        Long next = l.higherKey(cur == null ? -1L : start);
+        Map.Entry<Long, String> prev = cur == null ? null : l.lowerEntry(start);
+        paint.setTextAlign(android.graphics.Paint.Align.LEFT);
+        paint.setMaskFilter(null);
+        if (prev != null) {
+            paint.setTextSize(14 * d);
+            paint.setColor(0x66FFFFFF);
+            String p = TextUtils.ellipsize(prev.getValue(), paint, width - 48 * d,
+                    TextUtils.TruncateAt.END).toString();
+            canvas.drawText(p, (width - paint.measureText(p)) / 2, top + 18 * d, paint);
+        }
+        paint.setTextSize(20 * d);
+        String[] words = now.split(" +");
+        float space = paint.measureText(" ");
+        List<List<Integer>> rows = new ArrayList<>();
+        List<Integer> row = new ArrayList<>();
+        float used = 0;
+        for (int i = 0; i < words.length; i++) {
+            float w = paint.measureText(words[i]);
+            if (!row.isEmpty() && used + space + w > width - 48 * d) {
+                rows.add(row);
+                row = new ArrayList<>();
+                used = 0;
+            }
+            used += (row.isEmpty() ? 0 : space) + w;
+            row.add(i);
+        }
+        rows.add(row);
+        long gap = next == null ? 4000 : next - start;
+        long length = Math.max(1, Math.min(Math.round(gap * 0.82), Math.max(380, now.length() * 58L)));
+        long[] at = new long[words.length];
+        int chars = 0, sung = 0;
+        for (int i = 0; i < words.length; i++) {
+            at[i] = start + length * chars / Math.max(1, now.length());
+            if (at[i] <= pos) sung = i;
+            chars += words[i].length() + 1;
+        }
+        int first = 0;
+        for (int r = 0; r < rows.size(); r++) {
+            if (rows.get(r).contains(sung)) first = r / 2 * 2;
+        }
+        for (int r = first; r < Math.min(rows.size(), first + 2); r++) {
+            float total = -space;
+            for (int i : rows.get(r)) total += paint.measureText(words[i]) + space;
+            float x = (width - total) / 2, y = top + 46 * d + (r - first) * 28 * d;
+            for (int i : rows.get(r)) {
+                float t = Math.max(0, Math.min(1, (pos - at[i]) / 260f));
+                if (t > 0) {
+                    paint.setColor(((int) (255 * t) << 24) | 0xFFFFFF);
+                    paint.setMaskFilter(t < 1 ? new android.graphics.BlurMaskFilter(
+                            (1 - t) * 7 * d + 0.1f, android.graphics.BlurMaskFilter.Blur.NORMAL) : null);
+                    canvas.drawText(words[i], x, y + (1 - t) * 8 * d, paint);
+                }
+                x += paint.measureText(words[i]) + space;
+            }
+        }
+        paint.setMaskFilter(null);
+    }
+
     private static void color(SpannableStringBuilder s, int from, int to, int color) {
         if (to > from) s.setSpan(new ForegroundColorSpan(color), from, to, 0);
     }
