@@ -100,7 +100,7 @@ final class Lyrics {
         }
     }
 
-    /** Текущая строка с подсветкой слов; если она короткая, ниже следующая. */
+    /** Карточка: бледная предыдущая строка и текущая; всего не больше двух строк. */
     void draw(Canvas canvas, TextPaint paint, long pos, float x, float y, int width, int alpha) {
         TreeMap<Long, String> l = lines;
         if (l == null || l.isEmpty() || width <= 0) return;
@@ -108,25 +108,24 @@ final class Lyrics {
         String now = cur == null ? "♪" : cur.getValue();
         long start = cur == null ? 0 : cur.getKey();
         Long next = l.higherKey(cur == null ? -1L : start);
+        Map.Entry<Long, String> prev = cur == null ? null : l.lowerEntry(start);
         paint.setTextAlign(android.graphics.Paint.Align.LEFT);
-        boolean oneLine = paint.measureText(now) <= width;
-        String after = oneLine && next != null ? "\n" + l.get(next) : "";
-        SpannableStringBuilder s = new SpannableStringBuilder(now + after);
+        String before = prev != null && paint.measureText(now) <= width ? TextUtils.ellipsize(
+                prev.getValue(), paint, width * 0.95f, TextUtils.TruncateAt.END) + "\n" : "";
         long gap = next == null ? 4000 : next - start;
         long length = Math.max(1, Math.min(Math.round(gap * 0.82), Math.max(380, now.length() * 58L)));
-        // слово загорается, когда доходит его доля времени строки
         int lit = 0;
-        while (cur != null && lit < now.length()
-                && start + length * lit / now.length() <= pos) {
+        while (cur != null && lit < now.length() && start + length * lit / now.length() <= pos) {
             int space = now.indexOf(' ', lit);
             lit = space < 0 ? now.length() : space + 1;
         }
-        color(s, 0, lit, (alpha << 24) | 0xFFFFFF);
-        color(s, lit, now.length(), (alpha * 45 / 100 << 24) | 0xFFFFFF);
-        color(s, now.length(), s.length(), (alpha * 35 / 100 << 24) | 0xFFFFFF);
+        SpannableStringBuilder s = new SpannableStringBuilder(before + now);
+        int from = before.length();
+        color(s, 0, from, (alpha * 35 / 100 << 24) | 0xFFFFFF);
+        color(s, from, from + lit, (alpha << 24) | 0xFFFFFF);
+        color(s, from + lit, s.length(), (alpha * 45 / 100 << 24) | 0xFFFFFF);
         paint.setColor((alpha << 24) | 0xFFFFFF);
         StaticLayout layout = StaticLayout.Builder.obtain(s, 0, s.length(), paint, width)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
                 .setEllipsize(TextUtils.TruncateAt.END)
                 .setMaxLines(2)
                 .build();
