@@ -20,7 +20,7 @@ final class Strip extends View {
     protected void onDraw(Canvas canvas) {
         float d = getResources().getDisplayMetrics().density;
         shade.setShader(new LinearGradient(0, 0, 0, getHeight(),
-                new int[]{0xF2000000, 0xC0000000, 0x00000000}, new float[]{0, 0.6f, 1},
+                new int[]{0xD9100C16, 0x80100C16, 0x00100C16}, new float[]{0, 0.6f, 1},
                 Shader.TileMode.CLAMP));
         canvas.drawRect(0, 0, getWidth(), getHeight(), shade);
         text.setTypeface(Typeface.DEFAULT_BOLD);

@@ -33,14 +33,16 @@ final class Pill extends View {
     private final RectF box = new RectF();
     private MediaController player;
     private boolean shade, expanded;
-    private float pos, vel;   // пружина: 0 = пилюля, 1 = карточка
+    // left, top, right, bottom: у каждого края своя пружина, поэтому форма тянется
+    private final float[] edge = new float[4], speed = new float[4];
+    private float fade, glass = 1;
+    private long barUntil;
+    private boolean placed, settled = true;
     private long last, pausedAt;
-    private float downY, posY, velY;
-    private int pressed, color = 0xFFB9A6FF;
+    private float downY;
     private final RenderNode content = new RenderNode("card");
     private Drawable blurBack, icon;
     private boolean noBlur;
-    private Bitmap tinted;
     private String iconOf;
     private final Lyrics lyrics = new Lyrics();
     private Strip strip;
@@ -83,7 +85,12 @@ final class Pill extends View {
         if (strip == null) return;
         boolean on = getVisibility() == VISIBLE && immersive && !expanded && cfg("lyr") > 0
                 && lyrics.ready();
+        if (on == (strip.getVisibility() == VISIBLE)) return;
         strip.setVisibility(on ? VISIBLE : GONE);
+        if (on) {
+            strip.setAlpha(0);
+            strip.animate().alpha(1).setStartDelay(350).setDuration(350);
+        }
     }
 
     void drawImmersive(Canvas c, TextPaint p, float width, float top, float density) {
@@ -209,10 +216,10 @@ final class Pill extends View {
     }
 
     private void size() {
-        boolean big = expanded || pos > 0.01f || posY > 0.01f;
+        boolean big = expanded || !settled;
         int screen = ctx.getResources().getDisplayMetrics().widthPixels;
         int w = big ? screen : (int) (cfg("w") * d);
-        int h = big ? barHeight() + (int) (cardHeight() + 40 * d) : barHeight();
+        int h = big ? barHeight() + (int) (190 * d) : barHeight();
         int x = big ? 0 : (int) pillX();
         if (!big && immersive) {
             w = screen;
@@ -242,7 +249,17 @@ final class Pill extends View {
     }
 
     private float cardHeight() {
-        return (cardLyrics() ? 236 : 170) * d;
+        return (cardLyrics() ? 146 : 100) * d;
+    }
+
+    private float[] target(long now) {
+        float bar = barHeight(), sw = screen();
+        float ph = Math.min(cfg("h") * d, bar - 2 * d), top = (bar - ph) / 2;
+        if (expanded) return new float[]{8 * d, bar, sw - 8 * d, bar + cardHeight()};
+        // перед погружением сжимаемся в полосу на всю ширину
+        if (now < barUntil) return new float[]{5 * d, 3 * d, sw - 5 * d, bar - d};
+        if (immersive) return new float[]{(sw - ph) / 2, top, (sw + ph) / 2, top + ph};
+        return new float[]{pillX(), top, pillX() + cfg("w") * d, top + ph};
     }
 
     @Override
@@ -251,118 +268,90 @@ final class Pill extends View {
         long now = SystemClock.uptimeMillis();
         float dt = Math.min(0.032f, last == 0 ? 0.016f : (now - last) / 1000f);
         last = now;
-        float target = expanded ? 1 : 0, k = cfg("stiff"), c = cfg("damp");
-        vel += ((target - pos) * k - vel * c) * dt;
-        pos += vel * dt;
-        // высота догоняет ширину с задержкой: форма тянется, как жидкость
-        velY += ((target - posY) * k * 0.6f - velY * c * 0.8f) * dt;
-        posY += velY * dt;
-        boolean moving = Math.abs(target - pos) > 0.002f || Math.abs(vel) > 0.02f
-                || Math.abs(target - posY) > 0.002f || Math.abs(velY) > 0.02f;
+        float[] to = target(now);
+        if (!placed) {
+            System.arraycopy(to, 0, edge, 0, 4);
+            placed = true;
+        }
+        float k = cfg("stiff"), c = cfg("damp");
+        float[] stiff = {k * 1.25f, k * 1.5f, k, k * 0.7f};
+        boolean moving = false;
+        for (int i = 0; i < 4; i++) {
+            speed[i] += ((to[i] - edge[i]) * stiff[i] - speed[i] * c) * dt;
+            edge[i] += speed[i] * dt;
+            if (Math.abs(to[i] - edge[i]) > 0.6f || Math.abs(speed[i]) > 12) moving = true;
+        }
         if (!moving) {
-            pos = posY = target;
-            vel = velY = 0;
-            last = 0;
+            System.arraycopy(to, 0, edge, 0, 4);
+            java.util.Arrays.fill(speed, 0);
         }
+        fade += ((expanded ? 1 : 0) - fade) * Math.min(1, dt * (expanded ? 9 : 18));
+        boolean orb = immersive && !expanded && now >= barUntil;
+        glass += ((orb ? 0 : 1) - glass) * Math.min(1, dt * 9);
+        boolean busy = moving || now < barUntil || Math.abs((expanded ? 1 : 0) - fade) > 0.01f
+                || (orb && glass > 0.02f);
 
-        float bar = barHeight(), screen = screen();
-        float pillH = Math.min(cfg("h") * d, bar - 2 * d), top = (bar - pillH) / 2;
-        float pw = immersive ? pillH : cfg("w") * d;
-        float px = immersive ? (screen - pillH) / 2 : pillX();
-        float offset = getWidth() >= screen ? 0 : pillX(); // позиция окна на экране
-        box.set(mix(px, 10 * d, pos) - offset, mix(top, bar + 2 * d, posY),
-                mix(px + pw, screen - 10 * d, pos) - offset,
-                mix(top + pillH, bar + 2 * d + cardHeight(), posY));
-        float t = clamp(posY), r = mix(pillH / 2, 32 * d, t);
-        MediaMetadata m = player.getMetadata();
-        Bitmap art = m == null ? null : m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
-        if (art == null && m != null) art = m.getBitmap(MediaMetadata.METADATA_KEY_ART);
-        int tint = tint(art);
-
-        if (immersive && !expanded && pos < 0.05f) {
-            paint.setShader(new RadialGradient(box.centerX(), box.centerY(), pillH,
-                    new int[]{0xFFFFE2A8, 0x66FFC46B, 0x00FFC46B}, new float[]{0.25f, 0.55f, 1},
-                    Shader.TileMode.CLAMP));
-            canvas.drawCircle(box.centerX(), box.centerY(), pillH, paint);
-            paint.setShader(null);
-            if (moving) postInvalidateOnAnimation();
-            else post(this::size);
-            return;
-        }
-
-        if (t > 0.03f && t < 0.9f && cfg("center") == 1) drip(canvas, screen / 2 - offset, bar / 2, t);
-        glass(canvas, r, t);
-        if (t > 0.01f) {
-            paint.setShader(new RadialGradient(box.left + 60 * d, box.bottom, box.width() * 0.8f,
-                    (tint & 0xFFFFFF) | ((int) (90 * t) << 24), tint & 0xFFFFFF, Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(box, r, r, paint);
-            paint.setShader(null);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(d);
-            paint.setColor((int) (40 * t) << 24 | 0xFFFFFF);
-            canvas.drawRoundRect(box, r, r, paint);
-            paint.setStyle(Paint.Style.FILL);
-        }
+        canvas.save();
+        canvas.translate(getWidth() >= screen() ? 0 : -pillX(), 0);
+        box.set(edge[0], edge[1], Math.max(edge[2], edge[0] + 8 * d), Math.max(edge[3], edge[1] + 8 * d));
+        float r = Math.min(box.height() / 2, 30 * d);
+        if (expanded && fade < 0.95f) drop(canvas);
+        if (glass > 0.02f) glass(canvas, r);
+        if (orb) orb(canvas);
 
         canvas.save();
         Path clip = new Path();
         clip.addRoundRect(box, r, r, Path.Direction.CW);
         canvas.clipPath(clip);
-
-        float a = mix(pillH - 6 * d, 56 * d, t);
-        float ax = box.left + mix(3 * d, 16 * d, t), ay = box.top + mix(3 * d, 16 * d, t);
-        cover(canvas, art, new RectF(ax, ay, ax + a, ay + a), mix(a / 2, 14 * d, t), tint);
-        if (t < 0.4f) bars(canvas, box.right - 26 * d, box.centerY(), pillH, tint, 1 - t / 0.4f);
-
-        if (t > 0.3f) {
-            float shown = clamp((t - 0.3f) / 0.7f);
-            content.setPosition(0, 0, getWidth(), getHeight());
+        if (fade > 0.02f) {
+            content.setPosition(0, 0, screen(), barHeight() + (int) (190 * d));
             RecordingCanvas rc = content.beginRecording();
-            card(rc, m, (int) (255 * shown));
+            card(rc);
             content.endRecording();
-            float blur = (1 - shown) * 18 * d;
-            content.setRenderEffect(blur > 1 ? RenderEffect.createBlurEffect(blur, blur,
-                    Shader.TileMode.DECAL) : null);
+            content.setAlpha(Math.min(1, fade));
+            float blur = (1 - fade) * 16 * d;
+            content.setRenderEffect(blur > 1
+                    ? RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.DECAL) : null);
             canvas.drawRenderNode(content);
+        } else if (!immersive && !expanded) {
+            small(canvas);
         }
         canvas.restore();
+        canvas.restore();
 
-        if (moving) postInvalidateOnAnimation();
-        else {
+        settled = !busy;
+        if (busy) {
+            postInvalidateOnAnimation();
+        } else {
+            last = 0;
             post(this::size);
-            if (playing(player)) postInvalidateDelayed(expanded ? 50 : 40);
+            if (!immersive && playing(player)) postInvalidateDelayed(expanded ? 50 : 60);
         }
     }
 
-    /** Капля, которой карточка тянется из выреза камеры. */
-    private void drip(Canvas canvas, float cx, float cy, float t) {
-        float rad = 8 * d * (1 - t * 0.5f), neck = rad * (1 - t), end = box.top + 4 * d;
-        paint.setColor((int) (255 * clamp((0.9f - t) / 0.4f)) << 24);
-        canvas.drawCircle(cx, cy, rad, paint);
-        Path p = new Path();
-        p.moveTo(cx - rad, cy);
-        p.quadTo(cx - neck * 0.3f, (cy + end) / 2, cx - rad * 2.5f * (1 - t), end);
-        p.lineTo(cx + rad * 2.5f * (1 - t), end);
-        p.quadTo(cx + neck * 0.3f, (cy + end) / 2, cx + rad, cy);
-        p.close();
-        canvas.drawPath(p, paint);
+    /** Капля, отрывающаяся от выреза камеры. */
+    private void drop(Canvas canvas) {
+        float gap = Math.max(0, 1 - fade);
+        paint.setColor((int) (160 * gap) << 24 | 0xFFFFFF);
+        canvas.drawCircle(screen() / 2f, barHeight() / 2f + fade * 9 * d, 7 * d * gap + d, paint);
     }
 
-    /** Чёрная капсула, которая по мере раскрытия становится матовым стеклом. */
-    private void glass(Canvas canvas, float r, float t) {
+    /** Размытый фон, лёгкий тон и светящийся ободок. */
+    private void glass(Canvas canvas, float r) {
         if (blurBack == null && !noBlur) {
             try {
                 Object root = View.class.getMethod("getViewRootImpl").invoke(this);
                 blurBack = (Drawable) root.getClass().getMethod("createBackgroundBlurDrawable").invoke(root);
-                blurBack.getClass().getMethod("setBlurRadius", int.class).invoke(blurBack, (int) (32 * d));
+                blurBack.getClass().getMethod("setBlurRadius", int.class).invoke(blurBack, (int) (24 * d));
             } catch (Throwable e) {
                 noBlur = true;
                 Hook.log("размытие: " + e);
             }
         }
-        if (blurBack != null && t > 0.02f) {
+        if (blurBack != null) {
             try {
                 blurBack.getClass().getMethod("setCornerRadius", float.class).invoke(blurBack, r);
+                blurBack.setAlpha((int) (255 * glass));
                 blurBack.setBounds((int) box.left, (int) box.top, (int) box.right, (int) box.bottom);
                 blurBack.draw(canvas);
             } catch (Throwable e) {
@@ -370,33 +359,48 @@ final class Pill extends View {
                 blurBack = null;
             }
         }
-        boolean glassy = blurBack != null && ctx.getSystemService(WindowManager.class).isCrossWindowBlurEnabled();
-        int alpha = (int) mix(cfg("alpha") * 2.55f, glassy ? 165 : 242, t);
-        paint.setColor(alpha << 24 | (t > 0.5f ? 0x17151C : 0x000000));
+        boolean blurred = blurBack != null && wm.isCrossWindowBlurEnabled();
+        float a = glass * cfg("alpha") / 100f * (blurred ? 0.55f : 0.95f);
+        paint.setShader(new LinearGradient(0, box.top, 0, box.bottom,
+                new int[]{0xFF4A4456, 0xFF25212F, 0xFF524A61}, null, Shader.TileMode.CLAMP));
+        paint.setAlpha((int) (255 * a));
         canvas.drawRoundRect(box, r, r, paint);
+        paint.setShader(null);
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(5 * d);
+        paint.setColor((int) (36 * glass) << 24 | 0xFFFFFF);
+        RectF in = new RectF(box);
+        in.inset(2.5f * d, 2.5f * d);
+        canvas.drawRoundRect(in, Math.max(0, r - 2 * d), Math.max(0, r - 2 * d), paint);
+        paint.setStrokeWidth(1.3f * d);
+        paint.setShader(new LinearGradient(box.left, box.top, box.right, box.bottom,
+                new int[]{0xD0FFFFFF, 0x38FFFFFF, 0x38FFFFFF, 0xB0FFFFFF},
+                new float[]{0, 0.3f, 0.7f, 1}, Shader.TileMode.CLAMP));
+        paint.setAlpha((int) (255 * glass));
+        canvas.drawRoundRect(box, r, r, paint);
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.FILL);
     }
 
-    private int tint(Bitmap art) {
-        if (art != tinted) {
-            tinted = art;
-            color = 0xFFB9A6FF;
-            if (art != null) {
-                try {
-                    Bitmap soft = art.copy(Bitmap.Config.ARGB_8888, false);
-                    float[] hsv = new float[3];
-                    Color.colorToHSV(Bitmap.createScaledBitmap(soft, 1, 1, true).getPixel(0, 0), hsv);
-                    hsv[2] = Math.max(hsv[2], 0.85f);
-                    color = Color.HSVToColor(hsv);
-                } catch (Throwable e) {
-                    Hook.log("цвет: " + e);
-                }
-            }
-        }
-        return color;
+    private void orb(Canvas canvas) {
+        float x = screen() / 2f, y = barHeight() / 2f, size = 14 * d;
+        paint.setShader(new RadialGradient(x, y, size,
+                new int[]{0xFFF4EEFF, 0x80C9B6FF, 0x00C9B6FF}, new float[]{0.3f, 0.55f, 1},
+                Shader.TileMode.CLAMP));
+        paint.setAlpha(255);
+        canvas.drawCircle(x, y, size, paint);
+        paint.setShader(null);
     }
 
-    private void cover(Canvas canvas, Bitmap art, RectF at, float radius, int tint) {
-        paint.setColor(0xFF000000 | tint);
+    private Bitmap art(MediaMetadata m) {
+        if (m == null) return null;
+        Bitmap b = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+        return b != null ? b : m.getBitmap(MediaMetadata.METADATA_KEY_ART);
+    }
+
+    private void cover(Canvas canvas, Bitmap art, RectF at, float radius) {
+        paint.setColor(0xFFB9A6FF);
         if (art == null) {
             canvas.drawRoundRect(at, radius, radius, paint);
             return;
@@ -409,14 +413,31 @@ final class Pill extends View {
         canvas.restore();
     }
 
-    private void bars(Canvas canvas, float x, float cy, float height, int tint, float alpha) {
-        paint.setColor((int) (255 * alpha) << 24 | (tint & 0xFFFFFF));
-        double time = SystemClock.uptimeMillis() / 1000.0;
-        for (int i = 0; i < 4; i++) {
-            float level = playing(player)
-                    ? 0.3f + 0.7f * (float) Math.abs(Math.sin(time * (4.1 + i * 1.3) + i * 2)) : 0.25f;
-            float h = height * 0.5f * level, l = x + i * 4.5f * d;
-            canvas.drawRoundRect(l, cy - h / 2, l + 2.6f * d, cy + h / 2, 2 * d, 2 * d, paint);
+    /** Свёрнутый вид: значок плеера, название и эквалайзер. */
+    private void small(Canvas canvas) {
+        String pkg = player.getPackageName();
+        if (!pkg.equals(iconOf)) {
+            iconOf = pkg;
+            try {
+                icon = ctx.getPackageManager().getApplicationIcon(pkg);
+            } catch (Exception e) {
+                icon = null;
+            }
+        }
+        float i = box.height() - 8 * d, x = box.left + 5 * d, y = box.top + 4 * d;
+        if (i <= 0) return;
+        if (icon != null) {
+            icon.setBounds((int) x, (int) y, (int) (x + i), (int) (y + i));
+            icon.draw(canvas);
+        }
+        line(canvas, str(player.getMetadata(), MediaMetadata.METADATA_KEY_TITLE), x + i + 5 * d,
+                box.centerY() + 4 * d, box.right - x - i - 32 * d, 11 * d, 0xFFFFFFFF);
+        paint.setColor(0xFFFFFFFF);
+        double t = SystemClock.uptimeMillis() / 140.0;
+        for (int n = 0; n < 4; n++) {
+            float level = playing(player) ? (float) Math.abs(Math.sin(t * (1 + n * 0.23) + n * 1.7)) : 0;
+            float half = (1.5f + 4 * level) * d, bx = box.right - (21 - n * 4) * d;
+            canvas.drawRoundRect(bx, box.centerY() - half, bx + 2 * d, box.centerY() + half, d, d, paint);
         }
     }
 
@@ -425,66 +446,48 @@ final class Pill extends View {
         return String.format(java.util.Locale.US, "%02d:%02d", s / 60, s % 60);
     }
 
-    /** Содержимое открытой карточки. */
-    private void card(Canvas canvas, MediaMetadata m, int alpha) {
-        float tx = box.left + 86 * d, width = box.right - tx - 56 * d;
-        text.setTextAlign(Paint.Align.LEFT);
-        text.setFakeBoldText(true);
-        line(canvas, str(m, MediaMetadata.METADATA_KEY_TITLE), tx, box.top + 40 * d, width, 16 * d,
-                alpha << 24 | 0xFFFFFF);
-        text.setFakeBoldText(false);
-        line(canvas, str(m, MediaMetadata.METADATA_KEY_ARTIST), tx, box.top + 60 * d, width, 13 * d,
-                (alpha * 6 / 10) << 24 | 0xFFFFFF);
-        try {
-            if (!player.getPackageName().equals(iconOf)) {
-                iconOf = player.getPackageName();
-                icon = ctx.getPackageManager().getApplicationIcon(iconOf);
-            }
-            icon.setBounds((int) (box.right - 46 * d), (int) (box.top + 16 * d),
-                    (int) (box.right - 16 * d), (int) (box.top + 46 * d));
-            icon.setAlpha(alpha);
-            icon.draw(canvas);
-        } catch (Throwable e) {
-            icon = new android.graphics.drawable.ColorDrawable(0);
-        }
-
+    /** Карточка рисуется в конечном положении, растущая форма её только обрезает. */
+    private void card(Canvas canvas) {
+        MediaMetadata m = player.getMetadata();
+        float top = barHeight(), left = 8 * d, right = screen() - 8 * d;
+        RectF art = new RectF(left + 14 * d, top + 13 * d, left + 76 * d, top + 75 * d);
+        cover(canvas, art(m), art, 14 * d);
+        float tx = art.right + 12 * d, width = right - 164 * d - tx;
+        line(canvas, str(m, MediaMetadata.METADATA_KEY_TITLE), tx, top + 32 * d, width, 15 * d, 0xFFFFFFFF);
+        line(canvas, str(m, MediaMetadata.METADATA_KEY_ARTIST), tx, top + 50 * d, width, 12 * d, 0xB3FFFFFF);
         long dur = m == null ? 0 : m.getLong(MediaMetadata.METADATA_KEY_DURATION);
-        float done = dur > 0 ? clamp(position() / (float) dur) : 0;
-        float l = box.left + 58 * d, rr = box.right - 58 * d, y = box.top + 94 * d;
+        float done = dur > 0 ? clamp(position() / (float) dur) : 0, y = top + 66 * d;
+        paint.setColor(0x44FFFFFF);
+        canvas.drawRoundRect(tx, y, tx + width, y + 3 * d, 2 * d, 2 * d, paint);
+        paint.setColor(0xFFFFFFFF);
+        canvas.drawRoundRect(tx, y, tx + width * done, y + 3 * d, 2 * d, 2 * d, paint);
+        canvas.drawCircle(tx + width * done, y + 1.5f * d, 5 * d, paint);
+        String t = time(position()) + " / " + time(dur);
         text.setTextSize(11 * d);
-        text.setColor((alpha / 2) << 24 | 0xFFFFFF);
-        canvas.drawText(time(position()), box.left + 16 * d, y + 4 * d, text);
-        canvas.drawText(time(dur), box.right - 48 * d, y + 4 * d, text);
-        paint.setColor((alpha / 5) << 24 | 0xFFFFFF);
-        canvas.drawRoundRect(l, y - 1.5f * d, rr, y + 1.5f * d, 2 * d, 2 * d, paint);
-        paint.setColor(alpha << 24 | 0xFFFFFF);
-        float head = l + (rr - l) * done;
-        canvas.drawRoundRect(l, y - 1.5f * d, head, y + 1.5f * d, 2 * d, 2 * d, paint);
-        canvas.drawCircle(head, y, 3.5f * d, paint);
+        line(canvas, t, right - 16 * d - text.measureText(t), top + 77 * d, 110 * d, 11 * d, 0xB3FFFFFF);
 
-        float cx = box.centerX(), cy = box.top + 134 * d;
-        paint.setColor((alpha / 7) << 24 | 0xFFFFFF);
-        canvas.drawCircle(cx, cy, 24 * d, paint);
-        if (pressed != 0) canvas.drawCircle(cx + (pressed == 2 ? 112 : pressed * 70) * d, cy, 24 * d, paint);
-        paint.setColor(alpha << 24 | 0xFFFFFF);
-        skip(canvas, cx - 70 * d, cy, -1);
-        skip(canvas, cx + 70 * d, cy, 1);
+        float cy = top + 38 * d, cx = right - 108 * d;
+        paint.setColor(0xFFFFFFFF);
+        skip(canvas, right - 144 * d, cy, -1);
         if (playing(player)) {
             canvas.drawRoundRect(cx - 7 * d, cy - 9 * d, cx - 2 * d, cy + 9 * d, 2 * d, 2 * d, paint);
             canvas.drawRoundRect(cx + 2 * d, cy - 9 * d, cx + 7 * d, cy + 9 * d, 2 * d, 2 * d, paint);
         } else {
-            triangle(canvas, cx - 6 * d, cy, 15 * d, 10 * d);
+            triangle(canvas, cx - 6 * d, cy, 14 * d, 10 * d);
         }
+        skip(canvas, right - 72 * d, cy, 1);
         if (cardLyrics()) {
-            float bx = cx + 112 * d;
+            float bx = right - 30 * d;
             for (int i = 0; i < 3; i++) {
-                canvas.drawRoundRect(bx - 9 * d, cy + (i * 6 - 7) * d, bx + (i == 2 ? 2 : 9) * d,
-                        cy + (i * 6 - 5) * d, d, d, paint);
+                canvas.drawRoundRect(bx - 10 * d, cy + (i * 7 - 8) * d, bx + (i == 0 ? 10 : 2) * d,
+                        cy + (i * 7 - 5.5f) * d, d, d, paint);
             }
-            text.setTextSize(15 * d);
+            canvas.drawCircle(bx + 6 * d, cy + 6 * d, 3 * d, paint);
+            canvas.drawRect(bx + 7.5f * d, cy - 3 * d, bx + 9 * d, cy + 6 * d, paint);
+            text.setTextSize(14 * d);
             text.setFakeBoldText(true);
-            lyrics.draw(canvas, text, position(), box.left + 18 * d, box.top + 176 * d,
-                    (int) (box.width() - 36 * d), alpha);
+            lyrics.draw(canvas, text, position(), left + 16 * d, top + 92 * d,
+                    (int) (right - left - 32 * d), 255);
             text.setFakeBoldText(false);
         }
     }
@@ -536,42 +539,43 @@ final class Pill extends View {
             toggle(false);
             return false;
         }
-        if (player == null) return true;
-        float dx = e.getX() - box.centerX(), cy = box.top + 134 * d;
-        boolean row = expanded && Math.abs(e.getY() - cy) < 28 * d && box.contains(e.getX(), e.getY());
-        int button = !row ? 9 : dx > 90 * d ? 2 : dx > 36 * d ? 1 : dx < -36 * d ? -1 : 0;
-        if (e.getAction() == MotionEvent.ACTION_DOWN) {
-            downY = e.getY();
-            pressed = button == 9 ? 0 : button;
-            invalidate();
-            return true;
-        }
-        if (e.getAction() == MotionEvent.ACTION_CANCEL) pressed = 0;
-        if (e.getAction() != MotionEvent.ACTION_UP) return true;
-        pressed = 0;
-        float swipe = e.getY() - downY;
+        if (e.getAction() == MotionEvent.ACTION_DOWN) downY = e.getY();
+        if (e.getAction() != MotionEvent.ACTION_UP || player == null) return true;
+        float x = e.getX() + (getWidth() >= screen() ? 0 : pillX()), swipe = e.getY() - downY;
         if (!expanded && swipe > 24 * d) {
             openShade();
         } else if (!expanded && immersive) {
             immersive = false;
+            barUntil = 0;
+            // пилюля собирается обратно из полосы на всю ширину
+            edge[0] = 5 * d;
+            edge[1] = 3 * d;
+            edge[2] = screen() - 5 * d;
+            edge[3] = barHeight() - d;
+            glass = 1;
+            settled = false;
             updateStrip();
             size();
+            invalidate();
         } else if (!expanded) {
             toggle(true);
-        } else if (swipe < -30 * d || !box.contains(e.getX(), e.getY())) {
+        } else if (swipe < -30 * d || !box.contains(x, e.getY())) {
             toggle(false);
-        } else if (button != 9) {
+        } else if (e.getY() < box.top + 62 * d && x > box.right - 162 * d) {
             MediaController.TransportControls c = player.getTransportControls();
-            if (button == 2 && cardLyrics()) {
-                immersive = true;
-                toggle(false);
-            } else if (button == 1) c.skipToNext();
-            else if (button == -1) c.skipToPrevious();
-            else if (button == 0 && playing(player)) c.pause();
-            else if (button == 0) c.play();
+            if (x > box.right - 51 * d) {
+                if (cardLyrics()) {
+                    immersive = true;
+                    barUntil = SystemClock.uptimeMillis() + 420;
+                    toggle(false);
+                }
+            } else if (x > box.right - 90 * d) c.skipToNext();
+            else if (x > box.right - 126 * d) {
+                if (playing(player)) c.pause();
+                else c.play();
+            } else c.skipToPrevious();
             postDelayed(this::invalidate, 150);
         }
-        invalidate();
         return true;
     }
 
@@ -587,6 +591,7 @@ final class Pill extends View {
     private void toggle(boolean open) {
         if (expanded == open) return;
         expanded = open;
+        settled = false;
         updateStrip();
         size();
         invalidate();
