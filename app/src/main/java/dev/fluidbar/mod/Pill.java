@@ -132,6 +132,8 @@ final class Pill extends View {
         }
         size();
         setVisibility(GONE);
+        lp.preferredRefreshRate = 120f;
+        setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH);
         wm.addView(this, lp);
         strip = new Strip(ctx, this);
         WindowManager.LayoutParams sp = new WindowManager.LayoutParams(-1, barHeight() + (int) (190 * d), 2017,
@@ -141,6 +143,8 @@ final class Pill extends View {
         sp.setFitInsetsTypes(0);
         sp.setTitle("FluidBarLyrics");
         strip.setVisibility(GONE);
+        sp.preferredRefreshRate = 120f;
+        strip.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH);
         wm.addView(strip, sp);
         new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
             @Override
@@ -339,7 +343,10 @@ final class Pill extends View {
         } else {
             last = 0;
             post(this::size);
-            if (!immersive && playing(player)) postInvalidateDelayed(expanded ? 50 : 60);
+            if (!immersive && playing(player)) {
+                if (expanded) postInvalidateOnAnimation();
+                else postInvalidateDelayed(16); // эквалайзер
+            }
         }
     }
 
@@ -399,9 +406,13 @@ final class Pill extends View {
 
     private void orb(Canvas canvas) {
         int kind = mood();
-        Strip.halo(canvas, paint, Strip.cameraX(this), barHeight() / 2f, d,
+        Strip.halo(canvas, paint, Strip.cameraX(this), barHeight() / 2f + cfg("camy") * d, d,
                 kind == Fx.NONE ? 0xB39CFF : Fx.color(kind) & 0xFFFFFF);
-        if (playing(player)) postInvalidateDelayed(16);
+        if (playing(player)) postInvalidateOnAnimation();
+    }
+
+    int option(String key) {
+        return cfg(key);
     }
 
     int mood() {

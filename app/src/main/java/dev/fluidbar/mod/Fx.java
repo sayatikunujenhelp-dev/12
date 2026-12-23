@@ -25,7 +25,18 @@ final class Fx {
         "=sun sunshine summer =light bright солнц солнеч лето летн рассвет",
     };
 
+    private static final java.util.HashMap<String, Integer> SEEN = new java.util.HashMap<>();
+
     static int of(String raw) {
+        Integer known = SEEN.get(raw);
+        if (known == null) {
+            if (SEEN.size() > 2000) SEEN.clear();
+            SEEN.put(raw, known = find(raw));
+        }
+        return known;
+    }
+
+    private static int find(String raw) {
         String w = raw.toLowerCase().replace('ё', 'е').replaceAll("[^\\p{L}]", "");
         if (w.isEmpty()) return NONE;
         for (int k = 0; k < WORDS.length; k++) {

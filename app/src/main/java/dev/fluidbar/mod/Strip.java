@@ -111,11 +111,11 @@ final class Strip extends View {
             }
         }
         paint.setAlpha(255);
-        halo(canvas, paint, cameraX(this), pill.barHeight() / 2f, d, tone);
+        halo(canvas, paint, cameraX(this), pill.barHeight() / 2f + pill.option("camy") * d, d, tone);
 
         text.setTypeface(Typeface.DEFAULT_BOLD);
         text.setShadowLayer(10 * d, 0, 0, 0x99000000 | tone);
-        pill.drawImmersive(canvas, text, w, pill.barHeight(), d);
+        pill.drawImmersive(canvas, text, w, pill.barHeight() + pill.option("texty") * d, d);
         postInvalidateOnAnimation();
     }
 
