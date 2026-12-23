@@ -13,7 +13,7 @@ public final class Config extends ContentProvider {
     static final String CHANGED = "dev.fluidbar.mod.CHANGED";
     // ключ, название, мин, макс, по умолчанию
     static final Object[][] ITEMS = {
-        {"center", "По центру у камеры (0 или 1)", 0, 1, 1},
+        {"center", "По центру у камеры (0 или 1)", 0, 1, 0},
         {"x", "Отступ от левого края, dp", 0, 200, 62},
         {"w", "Ширина пилюли, dp", 60, 170, 108},
         {"h", "Высота пилюли, dp", 16, 32, 26},

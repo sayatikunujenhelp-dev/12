@@ -38,7 +38,7 @@ final class Pill extends View {
     private float fade, glass = 1;
     private long barUntil;
     private boolean placed, settled = true;
-    private long last, pausedAt;
+    private long last;
     private float downY;
     private final RenderNode content = new RenderNode("card");
     private Drawable blurBack, icon;
@@ -98,7 +98,7 @@ final class Pill extends View {
     }
 
     boolean hidesStock() {
-        return getVisibility() == VISIBLE && cfg("hide") == 1;
+        return player != null && (getVisibility() == VISIBLE || shade) && cfg("hide") == 1;
     }
 
     void attach() {
@@ -166,24 +166,14 @@ final class Pill extends View {
     }
 
     private void refresh() {
-        MediaController found = null;
+        MediaController found = null, same = null;
         List<MediaController> all =
                 ctx.getSystemService(MediaSessionManager.class).getActiveSessions(null);
         for (MediaController c : all) {
-            if (playing(c)) {
-                found = c;
-                break;
-            }
+            if (player != null && c.getSessionToken().equals(player.getSessionToken())) same = c;
+            if (found == null && playing(c)) found = c;
         }
-        long now = SystemClock.uptimeMillis();
-        if (found != null) {
-            player = found;
-            pausedAt = 0;
-        } else if (player != null) {
-            // после паузы держим пилюлю 30 секунд, чтобы можно было продолжить
-            if (pausedAt == 0) pausedAt = now;
-            if (now - pausedAt > 30000 && !expanded) player = null;
-        }
+        player = found != null ? found : same;
         boolean show = player != null && !shade
                 && !ctx.getSystemService(KeyguardManager.class).isKeyguardLocked()
                 && ctx.getResources().getConfiguration().orientation

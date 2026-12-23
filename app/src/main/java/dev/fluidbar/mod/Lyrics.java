@@ -124,6 +124,15 @@ final class Lyrics {
         color(s, 0, from, (alpha * 35 / 100 << 24) | 0xFFFFFF);
         color(s, from, from + lit, (alpha << 24) | 0xFFFFFF);
         color(s, from + lit, s.length(), (alpha * 45 / 100 << 24) | 0xFFFFFF);
+        for (int i = 0; i < lit; ) {
+            int end = now.indexOf(' ', i);
+            if (end < 0) end = now.length();
+            int kind = Fx.of(now.substring(i, end));
+            if (kind != Fx.NONE) {
+                color(s, from + i, from + end, (alpha << 24) | (Fx.color(kind) & 0xFFFFFF));
+            }
+            i = end + 1;
+        }
         paint.setColor((alpha << 24) | 0xFFFFFF);
         StaticLayout layout = StaticLayout.Builder.obtain(s, 0, s.length(), paint, width)
                 .setEllipsize(TextUtils.TruncateAt.END)
@@ -132,6 +141,18 @@ final class Lyrics {
         canvas.save();
         canvas.translate(x, y);
         layout.draw(canvas);
+        for (int i = 0; cur != null && i < lit; ) {
+            int end = now.indexOf(' ', i);
+            if (end < 0) end = now.length();
+            int line = layout.getLineForOffset(from + i);
+            float a = layout.getPrimaryHorizontal(from + i);
+            float w = paint.measureText(now, i, end);
+            Fx.burst(canvas, paint, Fx.of(now.substring(i, end)), a + w / 2,
+                    layout.getLineBaseline(line), w,
+                    pos - (start + length * i / Math.max(1, now.length())), 6,
+                    paint.getTextSize() / 14);
+            i = end + 1;
+        }
         canvas.restore();
     }
 
@@ -190,10 +211,15 @@ final class Lyrics {
             for (int i : rows.get(r)) {
                 float t = Math.max(0, Math.min(1, (pos - at[i]) / 260f));
                 if (t > 0) {
-                    paint.setColor(((int) (255 * t) << 24) | 0xFFFFFF);
+                    int kind = Fx.of(words[i]);
+                    int rgb = kind == Fx.NONE ? 0xFFFFFF : Fx.color(kind) & 0xFFFFFF;
+                    paint.setColor(((int) (255 * t) << 24) | rgb);
                     paint.setMaskFilter(t < 1 ? new android.graphics.BlurMaskFilter(
                             (1 - t) * 7 * d + 0.1f, android.graphics.BlurMaskFilter.Blur.NORMAL) : null);
                     canvas.drawText(words[i], x, y + (1 - t) * 8 * d, paint);
+                    float w = paint.measureText(words[i]);
+                    Fx.burst(canvas, paint, kind, x + w / 2, y - 7 * d, w, pos - at[i], 16, d);
+                    paint.setTextSize(20 * d);
                 }
                 x += paint.measureText(words[i]) + space;
             }
