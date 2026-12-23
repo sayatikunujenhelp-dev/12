@@ -34,6 +34,8 @@ final class Pill extends View {
     private boolean shade, expanded;
     private float pos, vel;   // пружина: 0 = пилюля, 1 = карточка
     private long last, pausedAt;
+    private final Lyrics lyrics = new Lyrics();
+    private Strip strip;
     private Bundle cfg = new Bundle();
 
     Pill(Context app) {
@@ -58,6 +60,21 @@ final class Pill extends View {
         } catch (Throwable t) {
             Hook.log("настройки: " + t);
         }
+    }
+
+    void drawLyrics(Canvas c, TextPaint p, float x, float y, int width, int alpha) {
+        if (player != null) lyrics.draw(c, p, position(), x, y, width, alpha);
+    }
+
+    private boolean cardLyrics() {
+        return cfg("lyr") > 0 && lyrics.ready();
+    }
+
+    private void updateStrip() {
+        if (strip == null) return;
+        boolean on = getVisibility() == VISIBLE && !expanded && cfg("lyr") == 2
+                && lyrics.ready() && playing(player);
+        strip.setVisibility(on ? VISIBLE : GONE);
     }
 
     boolean hidesStock() {
@@ -96,6 +113,16 @@ final class Pill extends View {
         size();
         setVisibility(GONE);
         wm.addView(this, lp);
+        strip = new Strip(ctx, this);
+        WindowManager.LayoutParams sp = new WindowManager.LayoutParams(-1, (int) (54 * d), 2017,
+                lp.flags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT);
+        sp.gravity = android.view.Gravity.TOP;
+        sp.y = barHeight();
+        sp.layoutInDisplayCutoutMode = lp.layoutInDisplayCutoutMode;
+        sp.setFitInsetsTypes(0);
+        sp.setTitle("FluidBarLyrics");
+        strip.setVisibility(GONE);
+        wm.addView(strip, sp);
         new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
             @Override
             public void run() {
@@ -144,7 +171,19 @@ final class Pill extends View {
                         != Configuration.ORIENTATION_LANDSCAPE;
         if (!show) expanded = false;
         setVisibility(show ? VISIBLE : GONE);
-        if (show) invalidate();
+        if (player != null && cfg("lyr") > 0) {
+            MediaMetadata m = player.getMetadata();
+            if (m != null) {
+                lyrics.track(str(m, MediaMetadata.METADATA_KEY_TITLE),
+                        str(m, MediaMetadata.METADATA_KEY_ARTIST),
+                        m.getLong(MediaMetadata.METADATA_KEY_DURATION));
+            }
+        }
+        updateStrip();
+        if (show) {
+            size();
+            invalidate();
+        }
     }
 
     private static boolean playing(MediaController c) {
@@ -161,7 +200,7 @@ final class Pill extends View {
         boolean big = expanded || pos > 0.01f;
         int screen = ctx.getResources().getDisplayMetrics().widthPixels;
         int w = big ? screen : (int) ((cfg("w") + 4) * d);
-        int h = big ? barHeight() + (int) (150 * d) : barHeight();
+        int h = big ? barHeight() + (int) ((cardLyrics() ? 200 : 150) * d) : barHeight();
         int x = big ? 0 : (int) (cfg("x") * d);
         if (lp.width == w && lp.height == h && lp.x == x) return;
         lp.width = w;
@@ -195,7 +234,7 @@ final class Pill extends View {
         float left = getWidth() >= screen ? cfg("x") * d : 0;
         float pillH = Math.min(cfg("h") * d, bar - 2 * d), top = (bar - pillH) / 2;
         box.set(mix(left, 10 * d, pos), mix(top, bar + 4 * d, pos),
-                mix(left + cfg("w") * d, screen - 10 * d, pos), mix(top + pillH, bar + 134 * d, pos));
+                mix(left + cfg("w") * d, screen - 10 * d, pos), mix(top + pillH, bar + (cardLyrics() ? 184 : 134) * d, pos));
         float r = mix(pillH / 2, 28 * d, pos);
 
         setAlpha(mix(cfg("alpha") / 100f, 1f, Math.max(0, Math.min(1, pos))));
@@ -256,6 +295,11 @@ final class Pill extends View {
             } else {
                 triangle(canvas, cx - 7 * d, cy, 16 * d, 11 * d);
             }
+            if (cardLyrics()) {
+                text.setTextSize(14 * d);
+                lyrics.draw(canvas, text, position(), l, box.top + 134 * d, (int) (rr - l), alpha);
+                if (!moving && playing(player)) postInvalidateDelayed(50);
+            }
         }
         if (moving) postInvalidateOnAnimation();
         else post(this::size);
@@ -313,7 +357,7 @@ final class Pill extends View {
             toggle(true);
         } else if (!box.contains(e.getX(), e.getY())) {
             toggle(false);
-        } else if (e.getY() > box.top + 92 * d) {
+        } else if (e.getY() > box.top + 92 * d && e.getY() < box.top + 132 * d) {
             MediaController.TransportControls c = player.getTransportControls();
             float dx = e.getX() - box.centerX();
             if (dx < -38 * d) c.skipToPrevious();
@@ -330,6 +374,7 @@ final class Pill extends View {
     private void toggle(boolean open) {
         if (expanded == open) return;
         expanded = open;
+        updateStrip();
         size();
         invalidate();
     }
